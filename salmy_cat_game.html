@@ -1,0 +1,406 @@
+
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#fdf6f0;font-family:'Courier New',monospace}
+#wrap{position:relative;width:100%;max-width:600px;margin:0 auto;background:#fdf6f0}
+canvas{display:block;width:100%;image-rendering:pixelated;cursor:pointer}
+#ui{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:#fff8f5;border-bottom:2px solid #f9c9b0}
+.stat-box{display:flex;align-items:center;gap:6px;font-size:11px;letter-spacing:1px;color:#c07850}
+.bar-wrap{width:70px;height:8px;background:#f0ddd5;border-radius:4px;border:1px solid #e0c0b0;overflow:hidden}
+.bar{height:100%;border-radius:4px;transition:width .4s}
+#title-box{font-size:13px;font-weight:bold;color:#e07850;letter-spacing:2px}
+#btns{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;padding:8px 10px;background:#fff8f5;border-top:2px solid #f9c9b0}
+.btn{background:#fff;border:2px solid #f0c0a0;border-radius:8px;color:#c07850;font-size:10px;font-family:'Courier New',monospace;letter-spacing:1px;padding:8px 4px;cursor:pointer;text-align:center;transition:all .1s}
+.btn:active,.btn.pressed{background:#fde8d8;border-color:#e09060;transform:scale(.96)}
+#msg{text-align:center;font-size:11px;color:#c09080;letter-spacing:1px;padding:4px;min-height:20px;background:#fff8f5}
+</style>
+
+<div id="wrap">
+<div id="ui">
+  <div class="stat-box">🍖<div class="bar-wrap"><div class="bar" id="hunger-bar" style="background:#f4a060;width:80%"></div></div></div>
+  <div class="stat-box">💧<div class="bar-wrap"><div class="bar" id="water-bar" style="background:#80c8f0;width:90%"></div></div></div>
+  <div id="title-box">SALMY</div>
+  <div class="stat-box">😺<div class="bar-wrap"><div class="bar" id="happy-bar" style="background:#f070a0;width:70%"></div></div></div>
+  <div class="stat-box">💤<div class="bar-wrap"><div class="bar" id="energy-bar" style="background:#a0d080;width:60%"></div></div></div>
+</div>
+<canvas id="c" width="300" height="180"></canvas>
+<div id="msg">แตะ/คลิกที่แซลมี่เพื่อลูบหัว 🐾</div>
+<div id="btns">
+  <button class="btn" id="btn-feed">🐟 ให้อาหาร</button>
+  <button class="btn" id="btn-water">💧 ให้น้ำ</button>
+  <button class="btn" id="btn-play">🧶 เล่นด้วย</button>
+  <button class="btn" id="btn-sleep">💤 นอนหลับ</button>
+  <button class="btn" id="btn-pet">🤍 ลูบหัว</button>
+  <button class="btn" id="btn-treat">🍬 ขนม</button>
+</div>
+</div>
+
+<script>
+const cv=document.getElementById('c'),cx=cv.getContext('2d');
+cx.imageSmoothingEnabled=false;
+const W=300,H=180,S=2;
+
+let stats={hunger:80,water:90,happy:70,energy:60};
+let state='idle'; // idle, eat, drink, play, sleep, pet, happy, walk
+let stateTimer=0;
+let frame=0,frameTimer=0;
+let catX=120,catY=95,catFace=1;
+let particles=[];
+let walkTarget=-1;
+let heartTimer=0;
+let msg='แตะ/คลิกที่แซลมี่เพื่อลูบหัว 🐾';
+let msgTimer=0;
+let zzTimer=0;
+let tailWag=0;
+let blinkTimer=Math.random()*200+80;
+let blink=false;
+let eyeClose=0;
+
+// SALMY sprite pixel art (12x10 body, colors 1-8)
+// 1=#f5d0a0 cream, 2=#e8a870 orange, 3=#d08040 dark orange, 4=#fff cream-white
+// 5=#333 dark, 6=#ff9999 pink nose, 7=#ffbbcc ear-inner, 8=#c87840 stripe
+const PAL=['#f5d0a0','#e8a870','#d08040','#fffcf5','#2a2a2a','#ffaaaa','#ffccdd','#c07030'];
+
+// Each frame: [body rows], catX offset
+// idle frame 1
+const F_IDLE1=[
+  [0,0,2,7,2,7,2,7,0,0,0,0],
+  [0,2,1,1,1,1,1,1,2,0,0,0],
+  [2,1,6,1,5,5,1,6,1,2,0,0],
+  [2,1,1,1,1,1,1,1,1,2,0,0],
+  [2,1,1,6,1,1,6,1,1,2,0,0],
+  [0,2,1,1,1,1,1,1,2,0,0,0],
+  [0,0,2,2,1,1,2,2,0,0,0,0],
+  [0,2,1,0,0,0,0,1,2,2,2,0],
+  [0,2,1,0,0,0,0,1,0,0,2,3],
+  [0,0,2,2,0,0,2,2,0,0,0,0],
+];
+// idle frame 2 (tail up)
+const F_IDLE2=[
+  [0,0,2,7,2,7,2,7,0,0,0,0],
+  [0,2,1,1,1,1,1,1,2,0,0,0],
+  [2,1,6,1,5,5,1,6,1,2,0,0],
+  [2,1,1,1,1,1,1,1,1,2,0,0],
+  [2,1,1,6,1,1,6,1,1,2,0,0],
+  [0,2,1,1,1,1,1,1,2,0,0,0],
+  [0,0,2,2,1,1,2,2,0,0,0,0],
+  [0,2,1,0,0,0,0,1,2,2,0,0],
+  [0,2,1,0,0,0,0,1,0,2,2,0],
+  [0,0,2,2,0,0,2,2,0,0,0,0],
+];
+// walk frame 1
+const F_WALK1=[
+  [0,0,2,7,2,7,2,7,0,0,0,0],
+  [0,2,1,1,1,1,1,1,2,0,0,0],
+  [2,1,6,1,5,5,1,6,1,2,0,0],
+  [2,1,1,1,1,1,1,1,1,2,0,0],
+  [2,1,1,6,1,1,6,1,1,2,0,0],
+  [0,2,1,1,1,1,1,1,2,0,0,0],
+  [0,0,2,2,1,1,2,2,0,0,0,0],
+  [2,2,1,0,0,0,0,1,0,2,2,0],
+  [0,2,1,0,0,0,0,1,2,2,0,0],
+  [2,2,0,0,0,0,2,2,0,0,0,0],
+];
+// walk frame 2
+const F_WALK2=[
+  [0,0,2,7,2,7,2,7,0,0,0,0],
+  [0,2,1,1,1,1,1,1,2,0,0,0],
+  [2,1,6,1,5,5,1,6,1,2,0,0],
+  [2,1,1,1,1,1,1,1,1,2,0,0],
+  [2,1,1,6,1,1,6,1,1,2,0,0],
+  [0,2,1,1,1,1,1,1,2,0,0,0],
+  [0,0,2,2,1,1,2,2,0,0,0,0],
+  [0,2,1,0,0,0,0,1,2,2,0,0],
+  [2,2,1,0,0,0,0,1,0,2,2,0],
+  [0,0,2,2,0,0,0,0,2,2,0,0],
+];
+// sleep frame
+const F_SLEEP=[
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,2,7,2,7,2,7,0,0,0,0],
+  [0,2,1,1,1,1,1,1,2,0,0,0],
+  [2,1,6,1,1,1,1,6,1,2,0,0],
+  [2,1,1,8,1,1,8,1,1,2,0,0],
+  [2,1,1,1,1,1,1,1,1,2,0,0],
+  [0,2,1,1,1,1,1,1,2,0,0,0],
+  [0,2,2,1,1,1,1,2,2,0,0,0],
+  [2,1,1,1,1,1,1,1,1,2,2,0],
+  [2,2,2,2,2,2,2,2,2,2,3,0],
+];
+// happy / bounce
+const F_HAPPY=[
+  [0,2,7,0,2,7,2,7,2,0,0,0],
+  [0,2,1,1,1,1,1,1,2,0,0,0],
+  [2,1,6,1,5,5,1,6,1,2,0,0],
+  [2,1,1,4,1,1,4,1,1,2,0,0],
+  [2,1,1,1,8,8,1,1,1,2,0,0],
+  [0,2,1,1,1,1,1,1,2,0,0,0],
+  [0,0,2,2,1,1,2,2,0,0,0,0],
+  [0,2,1,0,0,0,0,1,0,2,2,0],
+  [0,0,2,1,0,0,1,2,0,0,2,3],
+  [0,0,0,2,0,0,2,0,0,0,0,0],
+];
+
+function drawSprite(data,px2,sx,sy,flipX=false){
+  const rows=data.length,cols=data[0].length;
+  for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){
+    const ci=data[r][c]; if(!ci) continue;
+    cx.fillStyle=PAL[ci-1];
+    const dx=flipX?sx+(cols-1-c)*px2:sx+c*px2;
+    cx.fillRect(Math.round(dx),Math.round(sy+r*px2),px2,px2);
+  }
+}
+
+// Draw blink overlay (close eyes)
+function drawBlink(sx,sy,flip){
+  if(eyeClose<=0) return;
+  const alpha=Math.min(1,eyeClose/3);
+  cx.fillStyle=`rgba(245,208,160,${alpha})`;
+  const ex=flip?sx+(11-2)*S:sx+2*S;
+  const ex2=flip?sx+(11-6)*S:sx+6*S;
+  cx.fillRect(Math.round(ex),Math.round(sy+2*S),S,S);
+  cx.fillRect(Math.round(ex2),Math.round(sy+2*S),S,S);
+}
+
+// Draw items
+function drawItems(){
+  // Food bowl
+  cx.fillStyle='#e8c090'; cx.fillRect(40,130,18,6);
+  cx.fillStyle='#d0a060'; cx.fillRect(38,133,22,4);
+  // Water bowl
+  cx.fillStyle='#a0d0f8'; cx.fillRect(240,130,18,6);
+  cx.fillStyle='#80b8e8'; cx.fillRect(238,133,22,4);
+  // Ball of yarn
+  cx.fillStyle='#f070a0';
+  cx.beginPath(); cx.arc(150,145,8,0,Math.PI*2); cx.fill();
+  cx.fillStyle='#e05090';
+  cx.fillRect(146,143,8,2);
+  cx.fillRect(148,141,2,8);
+  // Sleeping spot (cushion)
+  cx.fillStyle='#ffd0e8'; cx.fillRect(100,148,80,14);
+  cx.fillStyle='#ffb8d8'; cx.fillRect(102,149,76,10);
+  cx.fillStyle='#ff90c0'; cx.fillRect(104,150,16,8); cx.fillRect(160,150,16,8);
+}
+
+// Background room
+function drawRoom(){
+  // Floor
+  cx.fillStyle='#fae8d8'; cx.fillRect(0,120,W,H-120);
+  // Floor tiles
+  cx.fillStyle='#f5dfc8';
+  for(let tx=0;tx<W;tx+=30) cx.fillRect(tx,120,1,60);
+  for(let ty=120;ty<H;ty+=30) cx.fillRect(0,ty,W,1);
+  // Wall
+  cx.fillStyle='#fff0e8'; cx.fillRect(0,0,W,120);
+  // Wallpaper pattern (little paw prints)
+  cx.fillStyle='#f5d8cc';
+  const paws=[[30,20],[90,45],[160,15],[220,50],[270,25],[50,70],[130,80],[200,35]];
+  for(const [px2,py] of paws){
+    cx.beginPath(); cx.arc(px2,py,3,0,Math.PI*2); cx.fill();
+    cx.beginPath(); cx.arc(px2-5,py-4,2,0,Math.PI*2); cx.fill();
+    cx.beginPath(); cx.arc(px2+5,py-4,2,0,Math.PI*2); cx.fill();
+  }
+  // Window
+  cx.fillStyle='#c8ecf8'; cx.fillRect(210,15,60,60);
+  cx.fillStyle='#a0d4f0'; cx.fillRect(210,15,60,30);
+  cx.fillStyle='#f0f8ff'; cx.fillRect(215,20,22,22); cx.fillRect(243,20,22,22);
+  cx.fillStyle='#e8b060'; cx.fillRect(206,12,68,5); cx.fillRect(206,72,68,5);
+  cx.fillStyle='#d09040'; cx.fillRect(208,12,64,3);
+  // Cloud outside window
+  cx.fillStyle='#e8f4fc';
+  cx.beginPath(); cx.arc(230,35,8,0,Math.PI*2); cx.fill();
+  cx.beginPath(); cx.arc(242,32,10,0,Math.PI*2); cx.fill();
+  cx.beginPath(); cx.arc(254,36,7,0,Math.PI*2); cx.fill();
+  // Picture frame
+  cx.fillStyle='#e8a060'; cx.fillRect(20,20,55,50);
+  cx.fillStyle='#f0d0a0'; cx.fillRect(23,23,49,44);
+  // Little heart in picture
+  cx.fillStyle='#f06090';
+  cx.font='20px serif'; cx.fillText('♡',35,52);
+  // Shelf
+  cx.fillStyle='#d4a870'; cx.fillRect(10,100,120,5);
+  // Plant on shelf
+  cx.fillStyle='#c07040'; cx.fillRect(28,80,10,22);
+  cx.fillStyle='#70b840'; cx.beginPath(); cx.arc(33,72,14,0,Math.PI*2); cx.fill();
+  cx.fillStyle='#90d060'; cx.beginPath(); cx.arc(26,76,8,0,Math.PI*2); cx.fill();
+  cx.fillStyle='#50a030'; cx.beginPath(); cx.arc(40,75,9,0,Math.PI*2); cx.fill();
+}
+
+// Particles (hearts, stars, fish, zzz)
+function spawnParticle(type){
+  for(let i=0;i<5;i++){
+    particles.push({
+      type, x:catX+12+Math.random()*20-10,
+      y:catY-5, vx:(Math.random()-.5)*1.2,
+      vy:-1.5-Math.random()*1, life:60, maxLife:60
+    });
+  }
+}
+
+function drawParticles(){
+  for(const p of particles){
+    const alpha=p.life/p.maxLife;
+    cx.globalAlpha=alpha;
+    cx.font=`${10+Math.round((1-alpha)*4)}px serif`;
+    cx.fillText(p.type,Math.round(p.x),Math.round(p.y));
+    cx.globalAlpha=1;
+  }
+}
+
+function updateParticles(){
+  for(const p of particles){ p.x+=p.vx; p.y+=p.vy; p.vy+=.04; p.life--; }
+  particles=particles.filter(p=>p.life>0);
+}
+
+function setMsg(m,t=180){msg=m;msgTimer=t;document.getElementById('msg').textContent=m;}
+
+function updateBars(){
+  const s=stats;
+  document.getElementById('hunger-bar').style.width=s.hunger+'%';
+  document.getElementById('water-bar').style.width=s.water+'%';
+  document.getElementById('happy-bar').style.width=s.happy+'%';
+  document.getElementById('energy-bar').style.width=s.energy+'%';
+}
+
+function setState(s,dur,m){
+  state=s; stateTimer=dur;
+  if(m) setMsg(m);
+}
+
+let tick=0;
+function gameLoop(){
+  tick++;
+  cx.clearRect(0,0,W,H);
+  drawRoom();
+  drawItems();
+
+  frameTimer++;
+  blinkTimer--;
+  if(blinkTimer<=0){blink=true;eyeClose=6;blinkTimer=Math.random()*200+80;}
+  if(eyeClose>0) eyeClose--;
+
+  // State machine
+  stateTimer--;
+  if(stateTimer<=0 && state!='idle' && state!='walk'){
+    state='idle'; walkTarget=-1;
+    if(Math.random()<.3){state='walk';walkTarget=20+Math.random()*220;stateTimer=120;}
+  }
+
+  let spriteData=F_IDLE1;
+  let flip=(catFace<0);
+
+  if(state==='idle'){
+    spriteData=tick%40<20?F_IDLE1:F_IDLE2;
+    // Occasional random walk
+    if(stateTimer<=0 && Math.random()<.004){state='walk';walkTarget=20+Math.random()*220;stateTimer=120;}
+  } else if(state==='walk'){
+    const spd=0.8;
+    if(Math.abs(catX-walkTarget)<2){state='idle';stateTimer=60;}
+    else if(catX<walkTarget){catX+=spd;catFace=1;}
+    else{catX-=spd;catFace=-1;}
+    spriteData=tick%20<10?F_WALK1:F_WALK2;
+    flip=(catFace<0);
+  } else if(state==='eat'){
+    walkTarget=40; const spd=1.2;
+    if(catX>46){catX-=spd;catFace=-1;flip=true;}
+    spriteData=tick%30<15?F_IDLE1:F_IDLE2;
+    if(tick%20===0&&stateTimer>0) spawnParticle('🐟');
+  } else if(state==='drink'){
+    walkTarget=235; const spd=1.2;
+    if(catX<229){catX+=spd;catFace=1;flip=false;}
+    spriteData=tick%30<15?F_IDLE1:F_IDLE2;
+    if(tick%20===0&&stateTimer>0) spawnParticle('💧');
+  } else if(state==='play'){
+    walkTarget=145; const spd=1.2;
+    if(Math.abs(catX-145)>6){if(catX<145){catX+=spd;catFace=1;flip=false;}else{catX-=spd;catFace=-1;flip=true;}}
+    spriteData=tick%12<6?F_HAPPY:F_WALK1;
+    if(tick%15===0&&stateTimer>0) spawnParticle('🧶');
+  } else if(state==='sleep'){
+    walkTarget=140; const spd=0.8;
+    if(catX<134){catX+=spd;catFace=1;flip=false;}else if(catX>148){catX-=spd;catFace=-1;flip=true;}
+    spriteData=F_SLEEP;
+    if(tick%40===0&&stateTimer>0) spawnParticle('💤');
+  } else if(state==='pet'||state==='treat'){
+    spriteData=tick%15<8?F_HAPPY:F_IDLE1;
+    if(tick%10===0&&stateTimer>0) spawnParticle(state==='pet'?'🤍':'✨');
+  } else if(state==='happy'){
+    spriteData=tick%8<4?F_HAPPY:F_IDLE2;
+    const bounce=tick%8<4?-2:0;
+    catY=95+bounce;
+    if(tick%8===0&&stateTimer>0) spawnParticle('💕');
+  }
+
+  // Draw cat shadow
+  cx.fillStyle='rgba(200,150,100,0.18)';
+  cx.beginPath(); cx.ellipse(catX+12,catY+20*S+2,14,4,0,0,Math.PI*2); cx.fill();
+
+  drawSprite(spriteData,S,catX,catY,flip);
+  drawBlink(catX,catY,flip);
+  drawParticles();
+  updateParticles();
+
+  // Name tag
+  cx.fillStyle='rgba(255,255,255,0.85)';
+  cx.fillRect(catX+2,catY-13,34,11);
+  cx.fillStyle='#e07858';
+  cx.font='8px "Courier New"';
+  cx.fillText('แซลมี่',catX+4,catY-5);
+
+  // Stat drain (slow)
+  if(tick%300===0){
+    stats.hunger=Math.max(0,stats.hunger-2);
+    stats.water=Math.max(0,stats.water-2);
+    stats.happy=Math.max(0,stats.happy-1);
+    if(state==='sleep') stats.energy=Math.min(100,stats.energy+5);
+    else stats.energy=Math.max(0,stats.energy-1);
+    updateBars();
+    if(stats.hunger<20) setMsg('แซลมี่หิวแล้ว... 🍖');
+    else if(stats.water<20) setMsg('แซลมี่กระหายน้ำ! 💧');
+    else if(stats.happy<20) setMsg('แซลมี่อยากเล่นด้วย 🧶');
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+// Button actions
+document.getElementById('btn-feed').onclick=()=>{
+  stats.hunger=Math.min(100,stats.hunger+30); updateBars();
+  setState('eat',100,'แซลมี่กำลังกินปลา 🐟 อร่อยมาก!');
+};
+document.getElementById('btn-water').onclick=()=>{
+  stats.water=Math.min(100,stats.water+30); updateBars();
+  setState('drink',100,'แซลมี่ดื่มน้ำ ดีมาก 💧');
+};
+document.getElementById('btn-play').onclick=()=>{
+  stats.happy=Math.min(100,stats.happy+25);
+  stats.energy=Math.max(0,stats.energy-15); updateBars();
+  setState('play',140,'แซลมี่สนุกมากเลย! 🧶✨');
+};
+document.getElementById('btn-sleep').onclick=()=>{
+  stats.energy=Math.min(100,stats.energy+40); updateBars();
+  setState('sleep',200,'แซลมี่กำลังหลับฝันหวาน 💤');
+};
+document.getElementById('btn-pet').onclick=()=>{
+  stats.happy=Math.min(100,stats.happy+20); updateBars();
+  setState('pet',100,'แซลมี่ชอบ! เร่งๆๆ 🤍');
+};
+document.getElementById('btn-treat').onclick=()=>{
+  stats.happy=Math.min(100,stats.happy+35);
+  stats.hunger=Math.min(100,stats.hunger+10); updateBars();
+  setState('treat',120,'แซลมี่ได้ขนมพิเศษ ✨ มีความสุขมาก!');
+};
+
+// Click on cat
+cv.addEventListener('click',e=>{
+  const rect=cv.getBoundingClientRect();
+  const mx=(e.clientX-rect.left)*(W/rect.width);
+  const my=(e.clientY-rect.top)*(H/rect.height);
+  if(mx>catX-4&&mx<catX+28&&my>catY-4&&my<catY+22){
+    stats.happy=Math.min(100,stats.happy+15); updateBars();
+    setState('happy',80,'แซลมี่มีความสุขมากเลย! 💕');
+    spawnParticle('💕');
+  }
+});
+
+gameLoop();
+</script>
